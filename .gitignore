@@ -1,0 +1,4 @@
+.build/
+dist/
+local-results/
+.DS_Store
