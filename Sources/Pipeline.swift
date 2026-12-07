@@ -6,14 +6,6 @@ struct TranscriptionError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-enum WhisperModel: String, CaseIterable {
-    case small, medium
-
-    static let defaultModel: Self = .medium
-    var filename: String { "ggml-\(rawValue)-q8_0.bin" }
-    var title: String { "\(rawValue) Q8_0" }
-}
-
 struct Segment {
     let start: Int
     let end: Int
@@ -78,11 +70,11 @@ final class Pipeline: @unchecked Sendable {
         if process.terminationStatus != 0 { throw TranscriptionError(failure) }
     }
 
-    func run(file: URL, resources: URL, model: WhisperModel = .defaultModel, boostQuiet: Bool = false, progress: @escaping (Int) -> Void) throws -> Transcript {
+    func run(file: URL, resources: URL, boostQuiet: Bool = false, progress: @escaping (Int) -> Void) throws -> Transcript {
         let fm = FileManager.default
-        let modelURL = resources.appendingPathComponent(model.filename)
+        let modelURL = resources.appendingPathComponent("ggml-large-v3-turbo-q8_0.bin")
         guard fm.isReadableFile(atPath: modelURL.path) else {
-            throw TranscriptionError("В приложении отсутствует модель \(model.title).")
+            throw TranscriptionError("В приложении отсутствует модель large-v3-turbo Q8_0.")
         }
         let work = fm.temporaryDirectory.appendingPathComponent("Transcriber-" + UUID().uuidString)
         try fm.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -133,7 +125,7 @@ final class Pipeline: @unchecked Sendable {
             }
         }
         do {
-            try finish(engine, failure: "Не удалось распознать аудио с выбранной моделью.")
+            try finish(engine, failure: "Не удалось распознать аудио.")
         } catch is CancellationError {
             throw CancellationError()
         } catch {

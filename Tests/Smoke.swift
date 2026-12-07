@@ -25,6 +25,10 @@ struct Smoke {
         let pipeline = Pipeline()
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let resources = root.appendingPathComponent("dist/Transcriber.app/Contents/Resources")
+        let modelFilename = "ggml-large-v3-turbo-q8_0.bin"
+        let bundledModels = try FileManager.default.contentsOfDirectory(atPath: resources.path)
+            .filter { $0.hasPrefix("ggml-") && $0.hasSuffix(".bin") }
+        precondition(bundledModels == [modelFilename])
         do {
             _ = try pipeline.run(file: file, resources: resources, progress: { _ in })
             fatalError("Empty file accepted")
@@ -36,10 +40,7 @@ struct Smoke {
         } catch is CancellationError { }
 
         // Exercise the file passed to the worker in both GPU and CPU attempts.
-        for model in WhisperModel.allCases {
-            precondition(FileManager.default.isReadableFile(atPath: resources.appendingPathComponent(model.filename).path))
-            try Data().write(to: directory.appendingPathComponent(model.filename))
-        }
+        try Data().write(to: directory.appendingPathComponent(modelFilename))
         let decoder = directory.appendingPathComponent("decoder")
         let worker = directory.appendingPathComponent("recognize")
         try "#!/bin/sh\nexit 0\n".write(to: decoder, atomically: true, encoding: .utf8)
@@ -56,16 +57,14 @@ struct Smoke {
         for tool in [decoder, worker] {
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
         }
-        let byDefault = try Pipeline().run(file: file, resources: directory) { _ in }
-        precondition(byDefault.formatted == "ggml-medium-q8_0.bin")
-        let fast = try Pipeline().run(file: file, resources: directory, model: .small) { _ in }
-        precondition(fast.formatted == "ggml-small-q8_0.bin")
+        let turbo = try Pipeline().run(file: file, resources: directory) { _ in }
+        precondition(turbo.formatted == modelFilename)
 
         var transcript = Transcript()
         transcript.receive("S\t0\t50\t Одна фраза.")
         transcript.receive("S\t60\t100\t Продолжение.")
         transcript.receive("S\t360\t400\t После паузы.")
         precondition(transcript.formatted == "Одна фраза. Продолжение.\n\nПосле паузы.")
-        print("OK: Finder drop, busy drop, invalid audio, cancellation, model selection and fallback, paragraph formatting")
+        print("OK: Finder drop, busy drop, invalid audio, cancellation, Turbo-only bundle and CPU fallback, paragraph formatting")
     }
 }
