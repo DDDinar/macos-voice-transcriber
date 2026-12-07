@@ -11,6 +11,16 @@ final class Editor: ObservableObject {
     @Published var message = ""
     @Published var copied = false
     @Published var boostQuiet = false
+    @Published var model: WhisperModel {
+        didSet { UserDefaults.standard.set(model.rawValue, forKey: Self.modelKey) }
+    }
+    private static let modelKey = "whisperModel"
+
+    init() {
+        let saved = UserDefaults.standard.string(forKey: Self.modelKey)
+        model = saved.flatMap(WhisperModel.init(rawValue:)) ?? .defaultModel
+    }
+
     private var replyToTermination = false
     private var pipeline: Pipeline?
 
@@ -30,6 +40,7 @@ final class Editor: ObservableObject {
         copied = false
         let job = Pipeline()
         pipeline = job
+        let selectedModel = model
         let boost = boostQuiet
         Task { [self] in
             let securityAccess = file.url.startAccessingSecurityScopedResource()
@@ -42,7 +53,7 @@ final class Editor: ObservableObject {
             }
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
-                    try job.run(file: file.url, resources: resources, boostQuiet: boost) { value in
+                    try job.run(file: file.url, resources: resources, model: selectedModel, boostQuiet: boost) { value in
                         DispatchQueue.main.async { [weak self] in
                             if self?.pipeline === job { self?.percent = value }
                         }
@@ -109,9 +120,18 @@ struct WorkspaceView: View {
             .padding(18)
             .background(accent.opacity(hovering ? 0.15 : 0.055), in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(accent.opacity(hovering ? 1 : 0.35), style: StrokeStyle(lineWidth: 1.3, dash: [5,4])))
-            Toggle("Усилить тихую речь", isOn: $editor.boostQuiet)
-                .toggleStyle(.checkbox).disabled(editor.busy)
-                .help("Умеренно повысить громкость тихих участков при следующем распознавании.")
+            HStack(spacing: 20) {
+                Picker("Модель", selection: $editor.model) {
+                    ForEach(WhisperModel.allCases, id: \.self) { model in
+                        Text(model.title).tag(model)
+                    }
+                }
+                .fixedSize()
+                Toggle("Усилить тихую речь", isOn: $editor.boostQuiet)
+                    .toggleStyle(.checkbox)
+                    .help("Умеренно повысить громкость тихих участков при следующем распознавании.")
+            }
+            .disabled(editor.busy)
             if !editor.message.isEmpty { Text(editor.message).foregroundStyle(.secondary).textSelection(.enabled) }
             HStack {
                 Text("Текст").font(.headline)

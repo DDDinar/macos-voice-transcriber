@@ -6,6 +6,14 @@ struct TranscriptionError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+enum WhisperModel: String, CaseIterable {
+    case small, medium
+
+    static let defaultModel: Self = .medium
+    var filename: String { "ggml-\(rawValue)-q8_0.bin" }
+    var title: String { "\(rawValue) Q8_0" }
+}
+
 struct Segment {
     let start: Int
     let end: Int
@@ -70,8 +78,12 @@ final class Pipeline: @unchecked Sendable {
         if process.terminationStatus != 0 { throw TranscriptionError(failure) }
     }
 
-    func run(file: URL, resources: URL, boostQuiet: Bool = false, progress: @escaping (Int) -> Void) throws -> Transcript {
+    func run(file: URL, resources: URL, model: WhisperModel = .defaultModel, boostQuiet: Bool = false, progress: @escaping (Int) -> Void) throws -> Transcript {
         let fm = FileManager.default
+        let modelURL = resources.appendingPathComponent(model.filename)
+        guard fm.isReadableFile(atPath: modelURL.path) else {
+            throw TranscriptionError("В приложении отсутствует модель \(model.title).")
+        }
         let work = fm.temporaryDirectory.appendingPathComponent("Transcriber-" + UUID().uuidString)
         try fm.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? fm.removeItem(at: work) }
@@ -84,18 +96,18 @@ final class Pipeline: @unchecked Sendable {
         try launch(decoder)
         try finish(decoder, failure: "Не удалось прочитать аудиодорожку. Проверьте файл и свободное место на диске.")
         do {
-            return try recognize(pcm: pcm, resources: resources, cpu: false, boostQuiet: boostQuiet, progress: progress)
+            return try recognize(pcm: pcm, resources: resources, modelURL: modelURL, cpu: false, boostQuiet: boostQuiet, progress: progress)
         } catch EngineFailure.retryOnCPU {
-            return try recognize(pcm: pcm, resources: resources, cpu: true, boostQuiet: boostQuiet, progress: progress)
+            return try recognize(pcm: pcm, resources: resources, modelURL: modelURL, cpu: true, boostQuiet: boostQuiet, progress: progress)
         }
     }
 
     private enum EngineFailure: Error { case retryOnCPU }
 
-    private func recognize(pcm: URL, resources: URL, cpu: Bool, boostQuiet: Bool, progress: (Int) -> Void) throws -> Transcript {
+    private func recognize(pcm: URL, resources: URL, modelURL: URL, cpu: Bool, boostQuiet: Bool, progress: (Int) -> Void) throws -> Transcript {
         let engine = Process()
         engine.executableURL = resources.appendingPathComponent("recognize")
-        engine.arguments = [resources.appendingPathComponent("ggml-small-q8_0.bin").path, pcm.path]
+        engine.arguments = [modelURL.path, pcm.path]
         if cpu { engine.arguments?.append("--cpu") }
         if boostQuiet { engine.arguments?.append("--boost-quiet") }
         let pipe = Pipe()
@@ -121,7 +133,7 @@ final class Pipeline: @unchecked Sendable {
             }
         }
         do {
-            try finish(engine, failure: "Не удалось распознать аудио. Проверьте, что приложение содержит модель small.")
+            try finish(engine, failure: "Не удалось распознать аудио с выбранной моделью.")
         } catch is CancellationError {
             throw CancellationError()
         } catch {
